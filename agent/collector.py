@@ -106,51 +106,53 @@ class HostCollector:
         try:
             containers = self._docker_client.containers.list(all=True)
             for c in containers:
-                attrs = c.attrs or {}
-                state_obj = attrs.get("State", {})
-                state = str(state_obj.get("Status") or c.status or "unknown")
-                image_tags = c.image.tags if c.image and c.image.tags else []
-                image_name = image_tags[0] if image_tags else str(attrs.get("Config", {}).get("Image", ""))
+                try:
+                    attrs = c.attrs or {}
+                    state_obj = attrs.get("State", {})
+                    state = str(state_obj.get("Status") or c.status or "unknown")
+                    image_name = str(attrs.get("Config", {}).get("Image", "")) or str(attrs.get("Image", ""))[:24]
 
-                cpu_pct = 0.0
-                mem_used_mb = 0.0
-                mem_limit_mb = 0.0
-                if state == "running":
-                    try:
-                        st = c.stats(stream=False)
-                        mem_stats = st.get("memory_stats", {})
-                        usage = float(mem_stats.get("usage", 0))
-                        cache = float(mem_stats.get("stats", {}).get("inactive_file", 0))
-                        mem_used_mb = round(max(0.0, usage - cache) / (1024 * 1024), 2)
-                        mem_limit_mb = round(float(mem_stats.get("limit", 0)) / (1024 * 1024), 1)
+                    cpu_pct = 0.0
+                    mem_used_mb = 0.0
+                    mem_limit_mb = 0.0
+                    if state == "running":
+                        try:
+                            st = c.stats(stream=False)
+                            mem_stats = st.get("memory_stats", {})
+                            usage = float(mem_stats.get("usage", 0))
+                            cache = float(mem_stats.get("stats", {}).get("inactive_file", 0))
+                            mem_used_mb = round(max(0.0, usage - cache) / (1024 * 1024), 2)
+                            mem_limit_mb = round(float(mem_stats.get("limit", 0)) / (1024 * 1024), 1)
 
-                        cpu_delta = float(st["cpu_stats"]["cpu_usage"]["total_usage"]) - float(
-                            st["precpu_stats"]["cpu_usage"]["total_usage"]
-                        )
-                        sys_delta = float(st["cpu_stats"].get("system_cpu_usage", 0)) - float(
-                            st["precpu_stats"].get("system_cpu_usage", 0)
-                        )
-                        online_cpus = int(
-                            st["cpu_stats"].get("online_cpus")
-                            or len(st["cpu_stats"]["cpu_usage"].get("percpu_usage") or [1])
-                        )
-                        if sys_delta > 0 and cpu_delta >= 0:
-                            cpu_pct = round((cpu_delta / sys_delta) * online_cpus * 100.0, 2)
-                    except Exception:
-                        pass
+                            cpu_delta = float(st["cpu_stats"]["cpu_usage"]["total_usage"]) - float(
+                                st["precpu_stats"]["cpu_usage"]["total_usage"]
+                            )
+                            sys_delta = float(st["cpu_stats"].get("system_cpu_usage", 0)) - float(
+                                st["precpu_stats"].get("system_cpu_usage", 0)
+                            )
+                            online_cpus = int(
+                                st["cpu_stats"].get("online_cpus")
+                                or len(st["cpu_stats"]["cpu_usage"].get("percpu_usage") or [1])
+                            )
+                            if sys_delta > 0 and cpu_delta >= 0:
+                                cpu_pct = round((cpu_delta / sys_delta) * online_cpus * 100.0, 2)
+                        except Exception:
+                            pass
 
-                snapshots.append(
-                    {
-                        "container_id": c.short_id,
-                        "container_name": c.name,
-                        "image": image_name,
-                        "state": state,
-                        "status_text": str(attrs.get("State", {}).get("Status", c.status)),
-                        "cpu_percent": cpu_pct,
-                        "mem_used_mb": mem_used_mb,
-                        "mem_limit_mb": mem_limit_mb,
-                    }
-                )
+                    snapshots.append(
+                        {
+                            "container_id": c.short_id,
+                            "container_name": c.name,
+                            "image": image_name,
+                            "state": state,
+                            "status_text": str(state_obj.get("Status", c.status)),
+                            "cpu_percent": cpu_pct,
+                            "mem_used_mb": mem_used_mb,
+                            "mem_limit_mb": mem_limit_mb,
+                        }
+                    )
+                except Exception as inner_exc:
+                    logger.warning("Skipping container %s due to error: %s", getattr(c, "name", "?"), inner_exc)
         except Exception as exc:
             logger.warning("Failed to collect Docker containers: %s", exc)
         return snapshots
