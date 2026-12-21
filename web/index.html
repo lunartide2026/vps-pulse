@@ -219,7 +219,10 @@
       <div class="panel">
         <div class="panel-title">
           <span>告警规则配置（支持冷却防抖）</span>
-          <button class="btn-primary btn-sm" id="btn-test-alert">发送测试告警</button>
+          <div class="btn-group">
+            <button class="btn-sm" id="btn-daily-report">立即发送日报</button>
+            <button class="btn-primary btn-sm" id="btn-test-alert">发送测试告警</button>
+          </div>
         </div>
         <table>
           <thead>
@@ -487,6 +490,11 @@
     document.getElementById('btn-test-alert').addEventListener('click', async () => {
       await api('/api/alerts/test', { method: 'POST' });
       loadAlerts();
+    });
+
+    document.getElementById('btn-daily-report').addEventListener('click', async () => {
+      const res = await api('/api/reports/daily/send', { method: 'POST' });
+      alert(`每日报告已发送（渠道: ${res.channels.join(', ')}）\n\n${res.body}`);
     });
 
     document.getElementById('btn-vacuum').addEventListener('click', async () => {

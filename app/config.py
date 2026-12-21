@@ -21,6 +21,10 @@ class Settings(BaseSettings):
     webhook_url: str = ""
     webhook_type: str = "auto"  # auto | feishu | wecom | dingtalk | generic
 
+    daily_report_enabled: bool = True
+    daily_report_time: str = "09:00"  # HH:MM in local timezone
+    daily_report_tz_offset_hours: int = 8  # Default UTC+8 (Beijing Time)
+
     @property
     def basic_auth_enabled(self) -> bool:
         return bool(self.admin_password.strip())

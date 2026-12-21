@@ -16,6 +16,7 @@ from app.config import settings
 from app.database import SessionLocal
 from app.models import AlertRule, Node, ProbeTarget
 from app.services.alert_engine import _handle_rule_state
+from app.services.daily_report import send_daily_report
 from app.services.retention import run_retention_maintenance
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
@@ -108,6 +109,24 @@ async def retention_loop() -> None:
             logger.exception("Retention loop error: %s", exc)
 
 
+async def daily_report_loop() -> None:
+    last_sent_date: str | None = None
+    tz = timezone(timedelta(hours=settings.daily_report_tz_offset_hours))
+    while True:
+        try:
+            if settings.daily_report_enabled and (settings.telegram_configured or settings.webhook_configured):
+                now_local = utcnow().astimezone(tz)
+                target_hm = settings.daily_report_time.strip()
+                today_str = now_local.strftime("%Y-%m-%d")
+                if now_local.strftime("%H:%M") == target_hm and last_sent_date != today_str:
+                    with SessionLocal() as db:
+                        send_daily_report(db)
+                    last_sent_date = today_str
+        except Exception as exc:
+            logger.exception("Daily report loop error: %s", exc)
+        await asyncio.sleep(30)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     try:
@@ -117,10 +136,11 @@ async def lifespan(_app: FastAPI):
 
     watchdog_task = asyncio.create_task(node_watchdog_loop())
     retention_task = asyncio.create_task(retention_loop())
+    report_task = asyncio.create_task(daily_report_loop())
     try:
         yield
     finally:
-        for t in (watchdog_task, retention_task):
+        for t in (watchdog_task, retention_task, report_task):
             t.cancel()
             try:
                 await t

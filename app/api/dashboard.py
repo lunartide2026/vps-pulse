@@ -21,6 +21,7 @@ from app.schemas import (
     ProbeTargetRead,
 )
 from app.services.alert_engine import send_test_alert
+from app.services.daily_report import send_daily_report
 from app.services.retention import get_postgres_storage_stats, run_retention_maintenance
 
 router = APIRouter(prefix="/api", tags=["dashboard"])
@@ -234,6 +235,11 @@ def list_alert_events(limit: int = Query(default=30, ge=1, le=200), db: Session 
 @router.post("/alerts/test", response_model=AlertEventRead)
 def trigger_test_alert(db: Session = Depends(get_db)) -> AlertEvent:
     return send_test_alert(db)
+
+
+@router.post("/reports/daily/send")
+def trigger_daily_report(db: Session = Depends(get_db)) -> dict[str, Any]:
+    return send_daily_report(db)
 
 
 @router.get("/maintenance/storage")

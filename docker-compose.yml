@@ -49,6 +49,9 @@ services:
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
       WEBHOOK_URL: ${WEBHOOK_URL:-}
       WEBHOOK_TYPE: ${WEBHOOK_TYPE:-auto}
+      DAILY_REPORT_ENABLED: ${DAILY_REPORT_ENABLED:-true}
+      DAILY_REPORT_TIME: ${DAILY_REPORT_TIME:-09:00}
+      DAILY_REPORT_TZ_OFFSET_HOURS: ${DAILY_REPORT_TZ_OFFSET_HOURS:-8}
     networks:
       - pulse-net
     healthcheck:
