@@ -1,0 +1,92 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    command:
+      [
+        "postgres",
+        "-c", "shared_buffers=32MB",
+        "-c", "max_connections=30",
+        "-c", "work_mem=2MB",
+        "-c", "maintenance_work_mem=16MB",
+        "-c", "effective_cache_size=96MB"
+      ]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-pulse}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-pulse_secret_change_me}
+      POSTGRES_DB: ${POSTGRES_DB:-vps_pulse}
+    volumes:
+      - pulse_pgdata:/var/lib/postgresql/data
+    networks:
+      - pulse-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-pulse} -d ${POSTGRES_DB:-vps_pulse}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${APP_PORT:-8081}:8000"
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-pulse}:${POSTGRES_PASSWORD:-pulse_secret_change_me}@postgres:5432/${POSTGRES_DB:-vps_pulse}
+      AGENT_TOKEN: ${AGENT_TOKEN:-dev-agent-token-change-me}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      RETENTION_DAYS: ${RETENTION_DAYS:-7}
+      RETENTION_INTERVAL_SECONDS: ${RETENTION_INTERVAL_SECONDS:-3600}
+      NODE_OFFLINE_SECONDS: ${NODE_OFFLINE_SECONDS:-60}
+      DEFAULT_PROBE_URL: ${DEFAULT_PROBE_URL:-}
+      DEFAULT_PROBE_NAME: ${DEFAULT_PROBE_NAME:-ComfyForge Health}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      WEBHOOK_URL: ${WEBHOOK_URL:-}
+      WEBHOOK_TYPE: ${WEBHOOK_TYPE:-auto}
+    networks:
+      - pulse-net
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  agent:
+    build:
+      context: .
+      dockerfile: Dockerfile.agent
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      API_BASE_URL: http://api:8000
+      AGENT_TOKEN: ${AGENT_TOKEN:-dev-agent-token-change-me}
+      NODE_ID: ${NODE_ID:-web01}
+      NODE_HOSTNAME: ${NODE_HOSTNAME:-web01}
+      COLLECT_INTERVAL_SECONDS: ${COLLECT_INTERVAL_SECONDS:-15}
+      PROBE_INTERVAL_SECONDS: ${PROBE_INTERVAL_SECONDS:-30}
+      HOST_PROC: /host/proc
+      HOST_SYS: /host/sys
+      HOST_ROOTFS: /host/rootfs
+      PSUTIL_PROCFS_PATH: /host/proc
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/host/rootfs:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - pulse-net
+
+networks:
+  pulse-net:
+    driver: bridge
+
+volumes:
+  pulse_pgdata:
