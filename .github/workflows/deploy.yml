@@ -5,6 +5,11 @@ on:
     branches: ["main"]
   pull_request:
     branches: ["main"]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-vps-pulse-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   verify:
@@ -20,7 +25,7 @@ jobs:
         run: python -m compileall app agent tests
 
   deploy:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
     needs: verify
     runs-on: ubuntu-latest
     steps:
@@ -47,3 +52,80 @@ jobs:
             echo ""
             docker image prune -f
             docker compose ps
+
+  deploy-beijing:
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check Beijing VPS secrets
+        id: check
+        env:
+          BJ_VPS_HOST: ${{ secrets.BJ_VPS_HOST }}
+          BJ_VPS_USER: ${{ secrets.BJ_VPS_USER }}
+          BJ_VPS_SSH_KEY: ${{ secrets.BJ_VPS_SSH_KEY }}
+        run: |
+          if [ -z "$BJ_VPS_HOST" ] || [ -z "$BJ_VPS_USER" ] || [ -z "$BJ_VPS_SSH_KEY" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::BJ_VPS_HOST / BJ_VPS_USER / BJ_VPS_SSH_KEY not set yet; skipping Beijing deployment."
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Sync code via rsync and deploy to Beijing server
+        if: steps.check.outputs.configured == 'true'
+        env:
+          BJ_VPS_HOST: ${{ secrets.BJ_VPS_HOST }}
+          BJ_VPS_USER: ${{ secrets.BJ_VPS_USER }}
+          BJ_VPS_PORT: ${{ secrets.BJ_VPS_PORT || '22' }}
+          BJ_VPS_SSH_KEY: ${{ secrets.BJ_VPS_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$BJ_VPS_SSH_KEY" > ~/.ssh/bj_deploy_key
+          chmod 600 ~/.ssh/bj_deploy_key
+          ssh-keyscan -p "$BJ_VPS_PORT" -H "$BJ_VPS_HOST" >> ~/.ssh/known_hosts
+
+          SSH_OPTS="-i ~/.ssh/bj_deploy_key -p $BJ_VPS_PORT -o StrictHostKeyChecking=yes -o ServerAliveInterval=15 -o ConnectTimeout=15"
+
+          ssh $SSH_OPTS "$BJ_VPS_USER@$BJ_VPS_HOST" "mkdir -p /opt/vps-pulse"
+          rsync -az --delete \
+            --exclude='.git/' \
+            --exclude='.env' \
+            --exclude='__pycache__/' \
+            --exclude='.pytest_cache/' \
+            -e "ssh $SSH_OPTS" \
+            ./ "$BJ_VPS_USER@$BJ_VPS_HOST:/opt/vps-pulse/"
+
+          ssh $SSH_OPTS "$BJ_VPS_USER@$BJ_VPS_HOST" 'bash -s' <<'REMOTE'
+            set -euo pipefail
+            cd /opt/vps-pulse
+            if [ -f .env ]; then
+              set -a
+              . ./.env
+              set +a
+            fi
+            HEALTH_HOST="${APP_BIND_HOST:-127.0.0.1}"
+            if [ "$HEALTH_HOST" = "0.0.0.0" ]; then
+              HEALTH_HOST="127.0.0.1"
+            fi
+            HEALTH_PORT="${APP_PORT:-8081}"
+
+            docker compose up -d --build --remove-orphans
+            for i in $(seq 1 20); do
+              if curl -fsS "http://${HEALTH_HOST}:${HEALTH_PORT}/health"; then
+                echo ""
+                break
+              fi
+              sleep 2
+            done
+            curl -fsS "http://${HEALTH_HOST}:${HEALTH_PORT}/health"
+            echo ""
+            docker image prune -f
+            docker compose ps
+          REMOTE
+
+          rm -f ~/.ssh/bj_deploy_key

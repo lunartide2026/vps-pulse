@@ -29,12 +29,14 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
     restart: unless-stopped
     depends_on:
       postgres:
         condition: service_healthy
     ports:
-      - "${APP_PORT:-8081}:8000"
+      - "${APP_BIND_HOST:-0.0.0.0}:${APP_PORT:-8081}:8000"
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-pulse}:${POSTGRES_PASSWORD:-pulse_secret_change_me}@postgres:5432/${POSTGRES_DB:-vps_pulse}
       AGENT_TOKEN: ${AGENT_TOKEN:-dev-agent-token-change-me}
@@ -64,6 +66,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.agent
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
     restart: unless-stopped
     depends_on:
       api:
