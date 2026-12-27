@@ -1,0 +1,25 @@
+services:
+  agent:
+    build:
+      context: .
+      dockerfile: Dockerfile.agent
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      API_BASE_URL: ${API_BASE_URL:?API_BASE_URL must point to VPSPulse API, e.g. http://100.x.x.x:8081}
+      AGENT_TOKEN: ${AGENT_TOKEN:?AGENT_TOKEN must match VPSPulse API}
+      NODE_ID: ${NODE_ID:-web01}
+      NODE_HOSTNAME: ${NODE_HOSTNAME:-web01}
+      COLLECT_INTERVAL_SECONDS: ${COLLECT_INTERVAL_SECONDS:-15}
+      PROBE_INTERVAL_SECONDS: ${PROBE_INTERVAL_SECONDS:-30}
+      HOST_PROC: /host/proc
+      HOST_SYS: /host/sys
+      HOST_ROOTFS: /host/rootfs
+      PSUTIL_PROCFS_PATH: /host/proc
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/host/rootfs:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
