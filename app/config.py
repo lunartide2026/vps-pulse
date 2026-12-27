@@ -25,6 +25,14 @@ class Settings(BaseSettings):
     daily_report_time: str = "09:00"  # HH:MM in local timezone
     daily_report_tz_offset_hours: int = 8  # Default UTC+8 (Beijing Time)
 
+    # Optional OpenAI-compatible LLM summarization for daily reports
+    daily_report_ai_enabled: bool = True
+    llm_api_base_url: str = "https://api.deepseek.com/v1"
+    llm_api_key: str = ""
+    llm_model: str = "deepseek-chat"
+    llm_timeout_seconds: float = 30.0
+    daily_report_ai_system_prompt: str = ""
+
     @property
     def basic_auth_enabled(self) -> bool:
         return bool(self.admin_password.strip())
@@ -36,6 +44,15 @@ class Settings(BaseSettings):
     @property
     def webhook_configured(self) -> bool:
         return bool(self.webhook_url.strip())
+
+    @property
+    def daily_report_ai_configured(self) -> bool:
+        return bool(
+            self.daily_report_ai_enabled
+            and self.llm_api_key.strip()
+            and self.llm_api_base_url.strip()
+            and self.llm_model.strip()
+        )
 
 
 settings = Settings()

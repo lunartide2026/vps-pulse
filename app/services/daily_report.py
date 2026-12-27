@@ -2,6 +2,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+import httpx
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -12,9 +13,91 @@ from app.services.retention import get_postgres_storage_stats
 
 logger = logging.getLogger("vps_pulse.daily_report")
 
+DEFAULT_DAILY_REPORT_AI_PROMPT = (
+    "你是资深 Linux 与容器基础设施运维助手。请根据提供的 VPSPulse 过去 24 小时原始服务器巡检数据，"
+    "整理一份清晰、简洁、可直接阅读的中文每日运维日报。\n"
+    "要求：\n"
+    "1. 开头先用 1 句话给出整体健康结论（正常 / 需关注 / 存在异常）；若有异常节点、容器、探活或告警，放在最前面标明原因和简短排查建议。\n"
+    "2. 逐节点提炼关键指标（CPU 均值/峰值、内存与 Swap、磁盘、Docker 容器状态），严格保留准确数字，禁止编造未提供的数据。\n"
+    "3. 简明汇总 HTTP 探活可用率、24 小时告警数以及 PostgreSQL 存储体积。\n"
+    "4. 仅输出干净的纯文本（用于飞书/企微纯文本推送），禁止使用 Markdown 粗体(**)、标题(#)、代码块或表格语法，"
+    "使用简洁分段和短横线列表，总字数控制在 400 字以内。"
+)
+
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _resolve_chat_completions_url(base_url: str) -> str:
+    cleaned = base_url.strip().rstrip("/")
+    if cleaned.endswith("/chat/completions"):
+        return cleaned
+    return f"{cleaned}/chat/completions"
+
+
+def _extract_message_text(payload: dict[str, Any]) -> str:
+    choices = payload.get("choices")
+    if not isinstance(choices, list) or not choices:
+        return ""
+    message = choices[0].get("message") if isinstance(choices[0], dict) else None
+    if not isinstance(message, dict):
+        return ""
+    content = message.get("content")
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        parts: list[str] = []
+        for item in content:
+            if isinstance(item, dict) and isinstance(item.get("text"), str):
+                parts.append(item["text"])
+        return "".join(parts).strip()
+    return ""
+
+
+def summarize_daily_report_with_ai(title: str, raw_body: str) -> tuple[str, bool, str | None]:
+    """Optionally polish the daily report via an OpenAI-compatible LLM. Falls back to raw_body on error."""
+    if not settings.daily_report_ai_configured:
+        return raw_body, False, None
+
+    url = _resolve_chat_completions_url(settings.llm_api_base_url)
+    system_prompt = settings.daily_report_ai_system_prompt.strip() or DEFAULT_DAILY_REPORT_AI_PROMPT
+    user_prompt = f"报告标题：{title}\n\n原始巡检数据：\n{raw_body}"
+
+    try:
+        resp = httpx.post(
+            url,
+            headers={
+                "Authorization": f"Bearer {settings.llm_api_key.strip()}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "model": settings.llm_model.strip(),
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                "temperature": 0.3,
+                "max_tokens": 900,
+            },
+            timeout=settings.llm_timeout_seconds,
+        )
+        if not resp.is_success:
+            reason = f"HTTP {resp.status_code}: {resp.text[:160]}"
+            logger.warning("Daily report AI summary failed (%s); falling back to raw report", reason)
+            return raw_body, False, reason
+
+        summary = _extract_message_text(resp.json())
+        if not summary:
+            reason = "empty LLM response content"
+            logger.warning("Daily report AI summary returned empty content; falling back to raw report")
+            return raw_body, False, reason
+
+        return summary, True, None
+    except Exception as exc:
+        reason = f"{type(exc).__name__}: {exc}"
+        logger.warning("Daily report AI summary error (%s); falling back to raw report", reason)
+        return raw_body, False, reason
 
 
 def build_daily_report_text(db: Session) -> tuple[str, str]:
@@ -131,7 +214,17 @@ def build_daily_report_text(db: Session) -> tuple[str, str]:
 
 
 def send_daily_report(db: Session) -> dict[str, Any]:
-    title, body = build_daily_report_text(db)
-    channels = dispatch_notification(title, body, severity="info")
-    logger.info("Sent daily report via channels=%s", channels)
-    return {"sent": True, "title": title, "channels": channels, "body": body}
+    title, raw_body = build_daily_report_text(db)
+    final_body, ai_used, fallback_reason = summarize_daily_report_with_ai(title, raw_body)
+    channels = dispatch_notification(title, final_body, severity="info")
+    logger.info("Sent daily report via channels=%s (ai_summarized=%s)", channels, ai_used)
+    return {
+        "sent": True,
+        "title": title,
+        "channels": channels,
+        "body": final_body,
+        "raw_body": raw_body,
+        "ai_summarized": ai_used,
+        "ai_model": settings.llm_model.strip() if ai_used else None,
+        "ai_fallback_reason": fallback_reason,
+    }

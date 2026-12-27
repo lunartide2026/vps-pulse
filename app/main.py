@@ -119,8 +119,11 @@ async def daily_report_loop() -> None:
                 target_hm = settings.daily_report_time.strip()
                 today_str = now_local.strftime("%Y-%m-%d")
                 if now_local.strftime("%H:%M") == target_hm and last_sent_date != today_str:
-                    with SessionLocal() as db:
-                        send_daily_report(db)
+                    def _run_daily() -> None:
+                        with SessionLocal() as db:
+                            send_daily_report(db)
+
+                    await asyncio.to_thread(_run_daily)
                     last_sent_date = today_str
         except Exception as exc:
             logger.exception("Daily report loop error: %s", exc)
@@ -208,6 +211,7 @@ def health() -> dict[str, str | bool | int]:
         "retention_days": settings.retention_days,
         "telegram_enabled": settings.telegram_configured,
         "webhook_enabled": settings.webhook_configured,
+        "daily_report_ai_enabled": settings.daily_report_ai_configured,
     }
 
 

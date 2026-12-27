@@ -492,9 +492,23 @@
       loadAlerts();
     });
 
-    document.getElementById('btn-daily-report').addEventListener('click', async () => {
-      const res = await api('/api/reports/daily/send', { method: 'POST' });
-      alert(`每日报告已发送（渠道: ${res.channels.join(', ')}）\n\n${res.body}`);
+    document.getElementById('btn-daily-report').addEventListener('click', async (ev) => {
+      const btn = ev.currentTarget;
+      const origText = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = '生成并发送中...';
+      try {
+        const res = await api('/api/reports/daily/send', { method: 'POST' });
+        const aiTag = res.ai_summarized
+          ? `AI 整理 (${res.ai_model})`
+          : (res.ai_fallback_reason ? `原始巡检（AI 降级: ${res.ai_fallback_reason}）` : '原始巡检');
+        alert(`每日报告已发送（渠道: ${res.channels.join(', ')} | ${aiTag}）\n\n${res.body}`);
+      } catch (err) {
+        alert(`发送每日报告失败: ${err.message || err}`);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = origText;
+      }
     });
 
     document.getElementById('btn-vacuum').addEventListener('click', async () => {
